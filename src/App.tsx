@@ -13,6 +13,7 @@ import { AuthPage } from "@/pages/AuthPage";
 import ShopPage from "@/pages/ShopPage";
 import ProductDetailPage from "@/pages/ProductDetailPage";
 import CartPage from "@/pages/CartPage";
+import CheckoutPage from "@/pages/CheckoutPage";
 import AccountPage from "@/pages/AccountPage";
 import JournalPage from "@/pages/JournalPage";
 import JournalDetailPage from "@/pages/JournalDetailPage";
@@ -40,17 +41,18 @@ export function App() {
         <Route path="/shop/:slug" element={<ProductDetailPage />} />
         <Route path="/product/:slug" element={<ProductDetailPage />} />
         <Route path="/cart" element={<CartPage />} />
+        <Route path="/checkout" element={<CheckoutPage />} />
         <Route path="/auth" element={<AuthPage />} />
         <Route path="/login" element={<AuthPage />} />
         <Route path="/register" element={<AuthPage />} />
         <Route path="/wishlist" element={<WishlistPage />} />
         <Route path="/about" element={<AboutUs />} />
         <Route path="/contact" element={<ContactUs />} />
-        {/* Editorial Journal & Ritual Chronicles */}
+        {/* Editorial Blog */}
         <Route path="/journal" element={<JournalPage />} />
         <Route path="/journal/:slug" element={<JournalDetailPage />} />
 
-        {/* Customer Sanctuary & Orders */}
+        {/* Customer Account & Orders */}
         <Route path="/account" element={<AccountPage />} />
         <Route path="/orders" element={<AccountPage />} />
       </Route>

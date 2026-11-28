@@ -11,10 +11,10 @@ import {
   Trash2,
   Edit2,
   Clock,
-  Sparkles,
   X,
   ShieldCheck,
   CheckCircle2,
+  CreditCard,
 } from "lucide-react";
 import { toast } from "sonner";
 import api from "@/lib/axios";
@@ -22,6 +22,16 @@ import ENDPOINTS from "@/lib/endpoints";
 import { useAuth } from "@/context/AuthContext";
 import { inr } from "@/lib/format";
 import { SEO } from "@/components/SEO";
+
+const PALETTE = {
+  olive: "#4D694E",
+  cream: "#FFF3D5",
+  forest: "#324633",
+  amber: "#C87A3E",
+  charcoal: "#1E261F",
+} as const;
+
+const SERIF = "font-['Fraunces',ui-serif,Georgia,serif]";
 
 interface OrderItem {
   product: string;
@@ -36,6 +46,7 @@ interface OrderItem {
 
 interface Order {
   _id: string;
+  orderNumber?: string;
   items: OrderItem[];
   shippingAddress: {
     name: string;
@@ -52,7 +63,14 @@ interface Order {
   totalAmount: number;
   paymentMethod: string;
   paymentStatus: "pending" | "paid" | "failed" | "refunded";
-  orderStatus: "pending" | "confirmed" | "processing" | "shipped" | "delivered" | "cancelled";
+  gatewayPaymentId?: string;
+  orderStatus:
+    | "pending"
+    | "confirmed"
+    | "processing"
+    | "shipped"
+    | "delivered"
+    | "cancelled";
   courierName?: string;
   trackingNumber?: string;
   trackingUrl?: string;
@@ -74,8 +92,8 @@ interface Address {
 const emptyAddressState = {
   street: "",
   locality: "",
-  city: "Sambalpur",
-  state: "Odisha",
+  city: "",
+  state: "",
   postalCode: "",
   phone: "",
   isDefault: false,
@@ -93,19 +111,19 @@ export default function AccountPage() {
   const { user, logout, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState<"orders" | "addresses" | "profile">("orders");
+  const [activeTab, setActiveTab] = useState<
+    "orders" | "addresses" | "profile"
+  >("orders");
   const [orders, setOrders] = useState<Order[]>([]);
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
   const [loadingAddresses, setLoadingAddresses] = useState(true);
 
-  // Address Modal (Add / Edit)
   const [showAddressModal, setShowAddressModal] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [submittingAddress, setSubmittingAddress] = useState(false);
   const [addressForm, setAddressForm] = useState(emptyAddressState);
 
-  // Profile Edit State
   const [profileName, setProfileName] = useState("");
   const [profilePhone, setProfilePhone] = useState("");
   const [profileUpdating, setProfileUpdating] = useState(false);
@@ -120,7 +138,6 @@ export default function AccountPage() {
     }
   }, [user, authLoading, navigate]);
 
-  // Fetch Orders
   useEffect(() => {
     let isMounted = true;
 
@@ -148,12 +165,12 @@ export default function AccountPage() {
     };
   }, [user]);
 
-  // Fetch Current User Details / Addresses
   const fetchUserProfile = async () => {
     setLoadingAddresses(true);
     try {
       const { data } = await api.get(ENDPOINTS.AUTH.ME);
-      const userAddresses = data?.data?.addresses || data?.data?.user?.addresses || [];
+      const userAddresses =
+        data?.data?.addresses || data?.data?.user?.addresses || [];
       setAddresses(Array.isArray(userAddresses) ? userAddresses : []);
     } catch (err) {
       console.error("Failed to load user profile:", err);
@@ -171,7 +188,7 @@ export default function AccountPage() {
   const handleLogout = async () => {
     try {
       await logout();
-      toast.success("Signed out of your sanctuary");
+      toast.success("Signed out");
       navigate("/");
     } catch {
       navigate("/");
@@ -200,22 +217,45 @@ export default function AccountPage() {
 
   const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const cleanPhone = addressForm.phone.replace(/\D/g, "").slice(-10);
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      toast.error("Enter a valid 10-digit Indian mobile number");
+      return;
+    }
+
+    if (!/^\d{6}$/.test(addressForm.postalCode.trim())) {
+      toast.error("Enter a valid 6-digit PIN code");
+      return;
+    }
+
+    const sanitizedPayload = {
+      street: addressForm.street.trim(),
+      locality: addressForm.locality.trim(),
+      city: addressForm.city.trim(),
+      state: addressForm.state.trim(),
+      postalCode: addressForm.postalCode.trim(),
+      phone: cleanPhone,
+      isDefault: addressForm.isDefault,
+    };
+
     setSubmittingAddress(true);
     try {
       if (editingAddressId) {
         const { data } = await api.put(
           ENDPOINTS.AUTH.UPDATE_ADDRESS(editingAddressId),
-          addressForm
+          sanitizedPayload
         );
-        const updatedList = data?.data?.addresses || data?.data?.user?.addresses || data?.data;
+        const updatedList =
+          data?.data?.addresses || data?.data?.user?.addresses || data?.data;
         if (Array.isArray(updatedList)) {
           setAddresses(updatedList);
         } else {
           setAddresses((prev) =>
             prev.map((a) =>
               a._id === editingAddressId
-                ? { ...a, ...addressForm }
-                : addressForm.isDefault
+                ? { ...a, ...sanitizedPayload }
+                : sanitizedPayload.isDefault
                 ? { ...a, isDefault: false }
                 : a
             )
@@ -223,14 +263,19 @@ export default function AccountPage() {
         }
         toast.success("Delivery address updated");
       } else {
-        const { data } = await api.post(ENDPOINTS.AUTH.ADD_ADDRESS, addressForm);
+        const { data } = await api.post(
+          ENDPOINTS.AUTH.ADD_ADDRESS,
+          sanitizedPayload
+        );
         const updatedList = data?.data?.addresses || data?.data || [];
         if (Array.isArray(updatedList)) {
           setAddresses(updatedList);
         } else {
           setAddresses((prev) => [
-            ...prev.map((a) => (addressForm.isDefault ? { ...a, isDefault: false } : a)),
-            data?.data || { ...addressForm, _id: Date.now().toString() },
+            ...prev.map((a) =>
+              sanitizedPayload.isDefault ? { ...a, isDefault: false } : a
+            ),
+            data?.data || { ...sanitizedPayload, _id: Date.now().toString() },
           ]);
         }
         toast.success("Delivery address added");
@@ -246,8 +291,11 @@ export default function AccountPage() {
 
   const handleSetDefault = async (addressId: string) => {
     try {
-      const { data } = await api.patch(ENDPOINTS.AUTH.SET_DEFAULT_ADDRESS(addressId));
-      const updatedList = data?.data?.addresses || data?.data?.user?.addresses || data?.data;
+      const { data } = await api.patch(
+        ENDPOINTS.AUTH.SET_DEFAULT_ADDRESS(addressId)
+      );
+      const updatedList =
+        data?.data?.addresses || data?.data?.user?.addresses || data?.data;
 
       if (Array.isArray(updatedList)) {
         setAddresses(updatedList);
@@ -261,13 +309,17 @@ export default function AccountPage() {
       }
       toast.success("Default address updated");
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || "Failed to set default address");
+      toast.error(
+        err?.response?.data?.message || "Failed to set default address"
+      );
     }
   };
 
   const handleDeleteAddress = async (addressId: string) => {
     try {
-      const { data } = await api.delete(ENDPOINTS.AUTH.DELETE_ADDRESS(addressId));
+      const { data } = await api.delete(
+        ENDPOINTS.AUTH.DELETE_ADDRESS(addressId)
+      );
       const updatedList = data?.data?.addresses || data?.data;
       if (Array.isArray(updatedList)) {
         setAddresses(updatedList);
@@ -285,10 +337,10 @@ export default function AccountPage() {
     setProfileUpdating(true);
     try {
       await api.patch(ENDPOINTS.AUTH.UPDATE_PROFILE, {
-        name: profileName,
-        phone: profilePhone,
+        name: profileName.trim(),
+        phone: profilePhone.trim(),
       });
-      toast.success("Sanctuary profile updated");
+      toast.success("Profile updated");
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "Failed to update profile");
     } finally {
@@ -301,95 +353,134 @@ export default function AccountPage() {
       case "confirmed":
         return {
           label: "Confirmed",
-          dotColor: "bg-[#1E3A2B]",
-          className: "border-[#1E3A2B]/20 bg-[#1E3A2B]/10 text-[#1E3A2B]",
+          dotColor: PALETTE.olive,
+          bg: `${PALETTE.olive}15`,
+          color: PALETTE.olive,
         };
       case "processing":
         return {
-          label: "Batch Packing",
-          dotColor: "bg-[#E58866]",
-          className: "border-[#E58866]/30 bg-[#E58866]/10 text-[#B5502B]",
+          label: "Preparing",
+          dotColor: PALETTE.amber,
+          bg: `${PALETTE.amber}18`,
+          color: PALETTE.amber,
         };
       case "shipped":
         return {
           label: "In Transit",
-          dotColor: "bg-[#1E3A2B]",
-          className: "border-[#1E3A2B]/30 bg-[#1E3A2B]/15 text-[#1E3A2B]",
+          dotColor: PALETTE.olive,
+          bg: `${PALETTE.olive}20`,
+          color: PALETTE.forest,
         };
       case "delivered":
         return {
           label: "Delivered",
-          dotColor: "bg-[#1E3A2B]",
-          className: "border-[#14261C] bg-[#14261C] text-[#FAF8F5]",
+          dotColor: PALETTE.cream,
+          bg: PALETTE.olive,
+          color: PALETTE.cream,
         };
       case "cancelled":
         return {
           label: "Cancelled",
-          dotColor: "bg-[#121212]/40",
-          className: "border-[#121212]/15 bg-[#121212]/5 text-[#121212]/60",
+          dotColor: "#6B7280",
+          bg: "#F3F4F6",
+          color: "#4B5563",
         };
       default:
         return {
-          label: "Order Placed",
-          dotColor: "bg-[#E58866]",
-          className: "border-[#121212]/15 bg-[#FAF8F5] text-[#121212]",
+          label: "Pending Payment",
+          dotColor: PALETTE.amber,
+          bg: `${PALETTE.amber}15`,
+          color: PALETTE.charcoal,
+        };
+    }
+  };
+
+  const getPaymentBadge = (status: Order["paymentStatus"]) => {
+    switch (status) {
+      case "paid":
+        return { label: "Paid", color: PALETTE.olive, bg: `${PALETTE.olive}15` };
+      case "failed":
+        return { label: "Failed", color: "#B91C1C", bg: "#FEE2E2" };
+      case "refunded":
+        return { label: "Refunded", color: "#374151", bg: "#E5E7EB" };
+      default:
+        return {
+          label: "Unpaid",
+          color: PALETTE.amber,
+          bg: `${PALETTE.amber}18`,
         };
     }
   };
 
   if (authLoading || !user) {
     return (
-      <div className="container-page flex min-h-[60vh] flex-col items-center justify-center gap-3 py-24 text-center text-[#121212]">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#121212]/20 border-t-[#14261C]" />
-        <p className="font-mono text-xs uppercase tracking-widest text-[#121212]/60">
-          Retrieving your sanctuary details...
+      <div
+        className="flex min-h-[60vh] flex-col items-center justify-center gap-3 py-16 text-center"
+        style={{ backgroundColor: PALETTE.cream, color: PALETTE.charcoal }}
+      >
+        <div
+          className="h-5 w-5 animate-spin rounded-full border-2 border-t-transparent"
+          style={{ borderColor: `${PALETTE.olive}40`, borderTopColor: PALETTE.olive }}
+        />
+        <p className="font-mono text-[10.5px] uppercase tracking-widest opacity-65">
+          Loading account...
         </p>
       </div>
     );
   }
 
-  const userPermissions = Array.isArray(user.permissions) ? user.permissions : [];
+  const userPermissions = Array.isArray(user.permissions)
+    ? user.permissions
+    : [];
   const isSuperAdmin = user.role === "admin" && userPermissions.length >= 5;
 
   return (
-    <>
+    <div
+      className="min-h-[75vh] w-full antialiased"
+      style={{ backgroundColor: PALETTE.cream, color: PALETTE.charcoal }}
+    >
       <SEO
-        title="Customer Sanctuary — Orders & Profile"
-        description="View your active single-origin batch dispatches, delivery addresses, and personal preferences."
+        title="My Account & Orders — Nirvana Republic"
+        description="Manage your orders, delivery addresses, and account profile."
         canonical="/account"
       />
 
-      <main className="container-page py-10 md:py-16 text-[#121212]">
-        {/* Account Header */}
-        <header className="flex flex-col justify-between gap-4 border-b border-[#121212]/15 pb-8 md:flex-row md:items-end">
+      {/* Account Header Banner */}
+      <section
+        className="w-full"
+        style={{ backgroundColor: PALETTE.olive, color: PALETTE.cream }}
+      >
+        <div className="mx-auto flex max-w-6xl flex-col justify-between gap-4 px-4 py-6 sm:px-6 md:flex-row md:items-end">
           <div>
-            <div className="flex items-center gap-2 text-[#1E3A2B]">
-              <Sparkles size={13} strokeWidth={1.5} />
-              <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.24em]">
-                {user.role === "admin" ? "Staff & Patron Sanctuary" : "Customer Sanctuary"}
-              </span>
-            </div>
-            <h1 className="mt-2 text-balance font-display text-3xl font-normal tracking-tight text-[#121212] sm:text-4xl">
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] opacity-80">
+              {user.role === "admin" ? "Staff & Member Account" : "Member Account"}
+            </span>
+            <h1 className={`${SERIF} mt-1 text-2xl font-normal sm:text-3xl`}>
               {user.name}
             </h1>
-            <p className="mt-1 font-mono text-xs text-[#121212]/60">{user.email}</p>
+            <p className="mt-0.5 font-mono text-xs opacity-80">{user.email}</p>
 
-            {/* Granular Staff Capabilities Tags */}
             {user.role === "admin" && userPermissions.length > 0 && (
-              <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                <span className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wider text-[#121212]/60">
-                  <ShieldCheck size={13} className="text-[#1E3A2B]" /> Clearance:
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                <span className="flex items-center gap-1 font-mono text-[9.5px] uppercase tracking-wider opacity-80">
+                  <ShieldCheck size={12} /> Access:
                 </span>
                 {isSuperAdmin ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#14261C] bg-[#14261C] px-2.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-[#FAF8F5]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#E58866]" />
-                    Super Admin (All Capabilities)
+                  <span
+                    className="rounded-full px-2.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-wider"
+                    style={{
+                      backgroundColor: PALETTE.cream,
+                      color: PALETTE.olive,
+                    }}
+                  >
+                    Super Admin
                   </span>
                 ) : (
                   userPermissions.map((perm) => (
                     <span
                       key={perm}
-                      className="inline-flex items-center rounded-sm border border-[#121212]/15 bg-[#FAF8F5] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[#121212]/80"
+                      className="rounded-full border px-2 py-0.5 font-mono text-[9.5px] uppercase tracking-wider"
+                      style={{ borderColor: `${PALETTE.cream}40` }}
                     >
                       {PERMISSION_LABELS[perm] || perm.replace("MANAGE_", "")}
                     </span>
@@ -399,221 +490,309 @@ export default function AccountPage() {
             )}
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             {user.role === "admin" && (
               <Link
                 to="/admin"
-                className="rounded-full border border-[#121212]/20 px-4 py-2 font-mono text-xs uppercase tracking-wider text-[#121212] transition-colors hover:border-[#121212] hover:bg-[#121212] hover:text-[#FAF8F5]"
+                className="rounded-full px-4 py-1.5 font-mono text-[11px] font-medium uppercase tracking-wider transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: PALETTE.cream,
+                  color: PALETTE.olive,
+                }}
               >
-                Admin Deck
+                Admin Panel
               </Link>
             )}
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-2 rounded-full border border-[#121212]/20 px-4 py-2 font-mono text-xs uppercase tracking-wider text-[#121212] transition-colors hover:border-[#B5502B] hover:text-[#B5502B]"
+              className="inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 font-mono text-[11px] uppercase tracking-wider transition-colors hover:bg-white/10"
+              style={{ borderColor: `${PALETTE.cream}4D` }}
             >
-              <LogOut size={13} strokeWidth={1.5} />
+              <LogOut size={12} strokeWidth={1.5} />
               <span>Sign Out</span>
             </button>
           </div>
-        </header>
+        </div>
+      </section>
 
-        {/* Account Navigation Tabs */}
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
+        {/* Tabs */}
         <nav
           aria-label="Account Tabs"
-          className="mt-8 flex gap-6 overflow-x-auto border-b border-[#121212]/15 font-mono text-xs uppercase tracking-wider scrollbar-none sm:gap-8"
+          className="flex gap-5 overflow-x-auto border-b font-mono text-[11px] uppercase tracking-wider scrollbar-none sm:gap-7"
+          style={{ borderColor: `${PALETTE.olive}26` }}
         >
           <button
             type="button"
             onClick={() => setActiveTab("orders")}
-            className={`relative flex items-center gap-2 whitespace-nowrap pb-3.5 transition-colors ${
+            className={`relative flex items-center gap-1.5 whitespace-nowrap pb-2.5 transition-opacity ${
               activeTab === "orders"
-                ? "font-semibold text-[#121212]"
-                : "text-[#121212]/50 hover:text-[#121212]"
+                ? "font-semibold opacity-100"
+                : "opacity-55 hover:opacity-100"
             }`}
           >
-            <Package size={15} strokeWidth={1.5} />
-            <span>Orders &amp; Traceability ({orders.length})</span>
+            <Package size={14} strokeWidth={1.5} />
+            <span>Orders ({orders.length})</span>
             {activeTab === "orders" && (
-              <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#14261C]" />
+              <span
+                className="absolute bottom-0 left-0 right-0 h-[2px]"
+                style={{ backgroundColor: PALETTE.olive }}
+              />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("addresses")}
-            className={`relative flex items-center gap-2 whitespace-nowrap pb-3.5 transition-colors ${
+            className={`relative flex items-center gap-1.5 whitespace-nowrap pb-2.5 transition-opacity ${
               activeTab === "addresses"
-                ? "font-semibold text-[#121212]"
-                : "text-[#121212]/50 hover:text-[#121212]"
+                ? "font-semibold opacity-100"
+                : "opacity-55 hover:opacity-100"
             }`}
           >
-            <MapPin size={15} strokeWidth={1.5} />
-            <span>Saved Locations ({addresses.length})</span>
+            <MapPin size={14} strokeWidth={1.5} />
+            <span>Addresses ({addresses.length})</span>
             {activeTab === "addresses" && (
-              <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#14261C]" />
+              <span
+                className="absolute bottom-0 left-0 right-0 h-[2px]"
+                style={{ backgroundColor: PALETTE.olive }}
+              />
             )}
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("profile")}
-            className={`relative flex items-center gap-2 whitespace-nowrap pb-3.5 transition-colors ${
+            className={`relative flex items-center gap-1.5 whitespace-nowrap pb-2.5 transition-opacity ${
               activeTab === "profile"
-                ? "font-semibold text-[#121212]"
-                : "text-[#121212]/50 hover:text-[#121212]"
+                ? "font-semibold opacity-100"
+                : "opacity-55 hover:opacity-100"
             }`}
           >
-            <User size={15} strokeWidth={1.5} />
-            <span>Personal Details</span>
+            <User size={14} strokeWidth={1.5} />
+            <span>Profile</span>
             {activeTab === "profile" && (
-              <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#14261C]" />
+              <span
+                className="absolute bottom-0 left-0 right-0 h-[2px]"
+                style={{ backgroundColor: PALETTE.olive }}
+              />
             )}
           </button>
         </nav>
 
-        {/* TAB 1: Orders & Live Tracking */}
+        {/* TAB 1: Orders */}
         {activeTab === "orders" && (
-          <section className="mt-8 space-y-6">
+          <section className="mt-5 space-y-4">
             {loadingOrders ? (
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {[1, 2].map((i) => (
-                  <div key={i} className="border border-[#121212]/10 bg-white p-6 space-y-4">
-                    <div className="h-3.5 w-1/3 animate-pulse bg-[#121212]/[0.06]" />
-                    <div className="h-16 w-full animate-pulse bg-[#121212]/[0.04]" />
-                    <div className="h-3 w-1/4 animate-pulse bg-[#121212]/[0.06]" />
+                  <div
+                    key={i}
+                    className="space-y-3 rounded-xl border bg-white p-4"
+                    style={{ borderColor: `${PALETTE.olive}20` }}
+                  >
+                    <div className="h-3 w-1/3 animate-pulse rounded bg-black/5" />
+                    <div className="h-14 w-full animate-pulse rounded bg-black/5" />
                   </div>
                 ))}
               </div>
             ) : orders.length === 0 ? (
-              <div className="my-10 flex flex-col items-center justify-center border border-dashed border-[#121212]/20 bg-[#FAF8F5] px-6 py-20 text-center">
-                <div className="mb-4 grid h-12 w-12 place-items-center rounded-full border border-[#121212]/10 bg-white text-[#121212]/60">
-                  <Package size={22} strokeWidth={1.5} />
+              <div
+                className="my-6 flex flex-col items-center justify-center rounded-2xl border border-dashed bg-white/60 px-4 py-12 text-center"
+                style={{ borderColor: `${PALETTE.olive}33` }}
+              >
+                <div
+                  className="mb-3 grid h-10 w-10 place-items-center rounded-full"
+                  style={{
+                    backgroundColor: `${PALETTE.olive}15`,
+                    color: PALETTE.olive,
+                  }}
+                >
+                  <Package size={18} strokeWidth={1.5} />
                 </div>
-                <h2 className="font-display text-2xl font-normal tracking-tight text-[#121212]">
-                  No batch orders yet
-                </h2>
-                <p className="mt-2 max-w-sm text-sm leading-relaxed text-[#121212]/70">
-                  Your pantry awaits fresh, single-origin ceremonial seeds and everyday wellness staples.
+                <h2 className={`${SERIF} text-xl font-normal`}>No orders yet</h2>
+                <p className="mt-1 max-w-xs text-xs opacity-70">
+                  Once you place an order, you can track its payment and delivery status here.
                 </p>
                 <Link
                   to="/shop"
-                  className="mt-6 rounded-full border border-[#14261C] bg-[#14261C] px-6 py-3 font-mono text-xs uppercase tracking-wider text-[#FAF8F5] transition-colors hover:border-[#E58866] hover:bg-[#E58866] hover:text-[#14261C]"
+                  className="mt-4 rounded-full px-5 py-2 font-mono text-[10.5px] uppercase tracking-wider transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: PALETTE.olive,
+                    color: PALETTE.cream,
+                  }}
                 >
-                  Explore Catalog
+                  Browse Catalog
                 </Link>
               </div>
             ) : (
               orders.map((order) => {
                 const statusInfo = getOrderStatusDisplay(order.orderStatus);
+                const payBadge = getPaymentBadge(order.paymentStatus);
 
                 return (
                   <div
                     key={order._id}
-                    className="border border-[#121212]/10 bg-white shadow-xs"
+                    className="overflow-hidden rounded-2xl border bg-white shadow-2xs"
+                    style={{ borderColor: `${PALETTE.olive}26` }}
                   >
                     {/* Order Top Bar */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#121212]/10 bg-[#FAF8F5] p-4 font-mono text-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="uppercase text-[#121212]/50">Ref:</span>
-                        <span className="font-semibold text-[#121212]">
-                          #{order._id.slice(-8).toUpperCase()}
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 font-mono text-[11px]"
+                      style={{
+                        borderColor: `${PALETTE.olive}1A`,
+                        backgroundColor: `${PALETTE.olive}08`,
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">
+                          {order.orderNumber ||
+                            `#${order._id.slice(-8).toUpperCase()}`}
                         </span>
-                        <span className="text-[#121212]/20">·</span>
-                        <span className="text-[11px] text-[#121212]/60">
+                        <span className="opacity-30">·</span>
+                        <span className="opacity-65">
                           {new Date(order.createdAt).toLocaleDateString("en-IN", {
                             month: "short",
                             day: "numeric",
                             year: "numeric",
                           })}
                         </span>
+                        <span
+                          className="rounded-full px-2 py-0.5 text-[9.5px] font-medium uppercase tracking-wider"
+                          style={{
+                            backgroundColor: payBadge.bg,
+                            color: payBadge.color,
+                          }}
+                        >
+                          {payBadge.label}
+                        </span>
                       </div>
 
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-2.5">
                         <span
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10px] uppercase tracking-wider ${statusInfo.className}`}
+                          className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wider"
+                          style={{
+                            backgroundColor: statusInfo.bg,
+                            color: statusInfo.color,
+                          }}
                         >
-                          <span className={`h-1.5 w-1.5 rounded-full ${statusInfo.dotColor}`} />
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: statusInfo.dotColor }}
+                          />
                           {statusInfo.label}
                         </span>
-                        <span className="font-mono text-sm font-semibold text-[#121212]">
+                        <span className="text-xs font-semibold sm:text-sm">
                           {inr(order.totalAmount)}
                         </span>
                       </div>
                     </div>
 
-                    {/* Order Items List */}
-                    <div className="divide-y divide-[#121212]/10 p-5">
+                    {/* Order Items */}
+                    <div
+                      className="divide-y p-4"
+                      style={{ borderColor: `${PALETTE.olive}14` }}
+                    >
                       {order.items.map((item, idx) => (
                         <div
                           key={idx}
-                          className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0"
+                          className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
                         >
-                          <div className="flex items-center gap-4">
-                            <div className="shrink-0 border border-[#121212]/15 bg-[#FAF8F5] p-1.5">
+                          <div className="flex items-center gap-3">
+                            <div
+                              className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border bg-[#FAF8F5] p-1"
+                              style={{ borderColor: `${PALETTE.olive}1F` }}
+                            >
                               <img
                                 src={
                                   item.image ||
                                   "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=200&q=80"
                                 }
                                 alt={item.name}
-                                className="h-12 w-12 object-cover grayscale-[0.05]"
+                                className="h-full w-full object-contain"
                               />
                             </div>
                             <div>
                               <Link
                                 to={`/product/${item.slug}`}
-                                className="line-clamp-1 font-display text-sm text-[#121212] transition-colors hover:text-[#1E3A2B]"
+                                className={`${SERIF} line-clamp-1 text-sm hover:underline`}
                               >
                                 {item.name}
                               </Link>
-                              <p className="mt-0.5 font-mono text-[11px] uppercase tracking-wide text-[#121212]/60">
-                                {item.weightGrams ? `${item.weightGrams}g pouch · ` : ""}Qty: {item.quantity}
+                              <p className="mt-0.5 font-mono text-[10.5px] opacity-60">
+                                {item.weightGrams
+                                  ? `${item.weightGrams}g · `
+                                  : ""}
+                                Qty: {item.quantity}
                               </p>
                             </div>
                           </div>
-                          <span className="shrink-0 font-mono text-xs font-semibold text-[#121212]">
+                          <span className="shrink-0 font-mono text-xs font-semibold">
                             {inr(item.lineTotal || item.price * item.quantity)}
                           </span>
                         </div>
                       ))}
                     </div>
 
-                    {/* Tracking & Destination Bar */}
-                    <div className="flex flex-col items-start justify-between gap-4 border-t border-[#121212]/10 bg-[#FAF8F5]/60 p-4 text-xs sm:flex-row sm:items-center">
-                      <div className="max-w-md text-[11px] leading-relaxed text-[#121212]/70">
-                        <span className="font-mono font-semibold uppercase tracking-wider text-[#121212]">
+                    {/* Bottom Info & Tracking Bar */}
+                    <div
+                      className="flex flex-col items-start justify-between gap-2 border-t px-4 py-3 text-[11px] sm:flex-row sm:items-center"
+                      style={{
+                        borderColor: `${PALETTE.olive}1A`,
+                        backgroundColor: `${PALETTE.olive}05`,
+                      }}
+                    >
+                      <div className="max-w-md opacity-75">
+                        <span className="font-mono font-semibold uppercase tracking-wider">
                           Ship To:{" "}
                         </span>
                         <span>
-                          {order.shippingAddress.name}, {order.shippingAddress.street},{" "}
-                          {order.shippingAddress.city}, {order.shippingAddress.state} -{" "}
+                          {order.shippingAddress.name},{" "}
+                          {order.shippingAddress.street},{" "}
+                          {order.shippingAddress.city},{" "}
+                          {order.shippingAddress.state} -{" "}
                           {order.shippingAddress.postalCode}
                         </span>
+                        {order.gatewayPaymentId && (
+                          <span className="mt-0.5 flex items-center gap-1 font-mono text-[10px] opacity-75">
+                            <CreditCard size={10} /> Payment ID:{" "}
+                            {order.gatewayPaymentId}
+                          </span>
+                        )}
                       </div>
 
                       {order.trackingNumber ? (
-                        <div className="flex items-center gap-2 border border-[#121212]/15 bg-white px-3 py-1.5 font-mono text-[11px] text-[#121212] shadow-2xs">
-                          <Truck size={13} strokeWidth={1.5} className="text-[#1E3A2B]" />
+                        <div
+                          className="flex items-center gap-1.5 rounded-full border bg-white px-3 py-1 font-mono text-[10.5px]"
+                          style={{ borderColor: `${PALETTE.olive}26` }}
+                        >
+                          <Truck
+                            size={12}
+                            style={{ color: PALETTE.olive }}
+                          />
                           <span>
-                            {order.courierName || "Express"}: {order.trackingNumber}
+                            {order.courierName || "Courier"}:{" "}
+                            {order.trackingNumber}
                           </span>
                           {order.trackingUrl && (
                             <a
                               href={order.trackingUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="ml-1 inline-flex items-center text-[#1E3A2B] hover:underline"
+                              className="ml-1 inline-flex items-center hover:underline"
+                              style={{ color: PALETTE.olive }}
                             >
-                              <ExternalLink size={11} strokeWidth={1.5} />
+                              <ExternalLink size={10} />
                             </a>
                           )}
                         </div>
                       ) : (
-                        <span className="flex items-center gap-1.5 font-mono text-[11px] text-[#121212]/60">
-                          <Clock size={12} strokeWidth={1.5} className="text-[#1E3A2B]" />
-                          Packing verified lot at sanctuary origin
+                        <span className="flex items-center gap-1.5 font-mono text-[10.5px] opacity-65">
+                          <Clock size={11} style={{ color: PALETTE.olive }} />
+                          {order.paymentStatus === "paid"
+                            ? "Order confirmed — preparing for dispatch"
+                            : "Awaiting payment confirmation"}
                         </span>
                       )}
                     </div>
@@ -624,77 +803,95 @@ export default function AccountPage() {
           </section>
         )}
 
-        {/* TAB 2: Saved Delivery Addresses */}
+        {/* TAB 2: Saved Addresses */}
         {activeTab === "addresses" && (
-          <section className="mt-8">
-            <div className="mb-6 flex items-center justify-between">
-              <h2 className="font-display text-xl font-normal tracking-tight text-[#121212]">
-                Shipping Locations
+          <section className="mt-5">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className={`${SERIF} text-xl font-normal`}>
+                Delivery Addresses
               </h2>
               <button
                 type="button"
                 onClick={handleOpenAddModal}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#14261C] bg-[#14261C] px-4 py-2 font-mono text-xs uppercase tracking-wider text-[#FAF8F5] transition-colors hover:border-[#E58866] hover:bg-[#E58866] hover:text-[#14261C]"
+                className="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 font-mono text-[10.5px] uppercase tracking-wider transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: PALETTE.olive,
+                  color: PALETTE.cream,
+                }}
               >
-                <Plus size={14} strokeWidth={1.5} />
+                <Plus size={13} strokeWidth={1.5} />
                 <span>Add Address</span>
               </button>
             </div>
 
             {loadingAddresses ? (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {[1, 2].map((i) => (
-                  <div key={i} className="border border-[#121212]/10 bg-white p-5 space-y-3">
-                    <div className="h-3 w-1/3 animate-pulse bg-[#121212]/[0.06]" />
-                    <div className="h-4 w-3/4 animate-pulse bg-[#121212]/[0.06]" />
-                    <div className="h-3 w-1/2 animate-pulse bg-[#121212]/[0.06]" />
+                  <div
+                    key={i}
+                    className="space-y-2 rounded-xl border bg-white p-4"
+                    style={{ borderColor: `${PALETTE.olive}20` }}
+                  >
+                    <div className="h-3 w-1/3 animate-pulse rounded bg-black/5" />
+                    <div className="h-4 w-3/4 animate-pulse rounded bg-black/5" />
                   </div>
                 ))}
               </div>
             ) : addresses.length === 0 ? (
-              <div className="my-8 flex flex-col items-center justify-center border border-dashed border-[#121212]/20 bg-[#FAF8F5] p-12 text-center">
-                <div className="mb-3 grid h-12 w-12 place-items-center rounded-full border border-[#121212]/10 bg-white text-[#121212]/60">
-                  <MapPin size={22} strokeWidth={1.5} />
+              <div
+                className="my-6 flex flex-col items-center justify-center rounded-2xl border border-dashed bg-white/60 p-10 text-center"
+                style={{ borderColor: `${PALETTE.olive}33` }}
+              >
+                <div
+                  className="mb-2.5 grid h-10 w-10 place-items-center rounded-full"
+                  style={{
+                    backgroundColor: `${PALETTE.olive}15`,
+                    color: PALETTE.olive,
+                  }}
+                >
+                  <MapPin size={18} strokeWidth={1.5} />
                 </div>
-                <p className="font-display text-lg font-normal text-[#121212]">No saved addresses</p>
-                <p className="mt-1 text-xs text-[#121212]/60">
-                  Add your primary delivery address for faster single-lot dispatches.
+                <p className={`${SERIF} text-lg`}>No saved addresses</p>
+                <p className="mt-1 text-xs opacity-65">
+                  Save a delivery address for faster checkout.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {addresses.map((addr) => (
                   <div
                     key={addr._id}
-                    className="flex flex-col justify-between border border-[#121212]/10 bg-white p-5 transition-colors hover:border-[#121212]/25"
+                    className="flex flex-col justify-between rounded-xl border bg-white p-4 shadow-2xs"
+                    style={{ borderColor: `${PALETTE.olive}26` }}
                   >
                     <div>
-                      <div className="mb-3 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          {addr.isDefault ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-[#1E3A2B]/30 bg-[#1E3A2B]/10 px-2.5 py-0.5 font-mono text-[9.5px] uppercase tracking-wider text-[#1E3A2B]">
-                              <CheckCircle2 size={10} /> Default
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleSetDefault(addr._id)}
-                              className="font-mono text-[10px] uppercase tracking-wider text-[#1E3A2B] underline underline-offset-4 transition-colors hover:text-[#E58866]"
-                            >
-                              Set as Default
-                            </button>
-                          )}
-                          <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#121212]/70">
-                            Location
+                      <div className="mb-2 flex items-center justify-between">
+                        {addr.isDefault ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[9.5px] font-medium uppercase tracking-wider"
+                            style={{
+                              backgroundColor: `${PALETTE.olive}15`,
+                              color: PALETTE.olive,
+                            }}
+                          >
+                            <CheckCircle2 size={10} /> Default
                           </span>
-                        </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSetDefault(addr._id)}
+                            className="font-mono text-[10px] uppercase tracking-wider underline underline-offset-2 opacity-75 hover:opacity-100"
+                            style={{ color: PALETTE.olive }}
+                          >
+                            Set as Default
+                          </button>
+                        )}
 
-                        {/* Action buttons: Edit & Delete */}
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => handleOpenEditModal(addr)}
-                            className="flex h-7 w-7 items-center justify-center text-[#121212]/50 transition-colors hover:text-[#121212]"
+                            className="p-1 opacity-55 transition-opacity hover:opacity-100"
                             title="Edit Address"
                           >
                             <Edit2 size={13} strokeWidth={1.5} />
@@ -702,7 +899,7 @@ export default function AccountPage() {
                           <button
                             type="button"
                             onClick={() => handleDeleteAddress(addr._id)}
-                            className="flex h-7 w-7 items-center justify-center text-[#121212]/50 transition-colors hover:text-[#B5502B]"
+                            className="p-1 opacity-55 transition-opacity hover:text-[#C87A3E] hover:opacity-100"
                             title="Delete Address"
                           >
                             <Trash2 size={13} strokeWidth={1.5} />
@@ -710,14 +907,14 @@ export default function AccountPage() {
                         </div>
                       </div>
 
-                      <p className="mt-2 text-xs leading-relaxed text-[#121212]">
+                      <p className="text-xs leading-relaxed">
                         {addr.street}
                         {addr.locality ? `, ${addr.locality}` : ""}
                       </p>
-                      <p className="text-xs text-[#121212]">
+                      <p className="text-xs">
                         {addr.city}, {addr.state} - {addr.postalCode}
                       </p>
-                      <p className="mt-3 font-mono text-xs text-[#121212]/60">
+                      <p className="mt-2 font-mono text-[11px] opacity-65">
                         Phone: {addr.phone}
                       </p>
                     </div>
@@ -728,16 +925,19 @@ export default function AccountPage() {
           </section>
         )}
 
-        {/* TAB 3: Personal Details Profile */}
+        {/* TAB 3: Profile */}
         {activeTab === "profile" && (
-          <section className="mt-8 max-w-lg border border-[#121212]/10 bg-white p-6 shadow-sm sm:p-8">
-            <h2 className="mb-5 font-display text-xl font-normal tracking-tight text-[#121212]">
+          <section
+            className="mt-5 max-w-md rounded-2xl border bg-white p-5 shadow-2xs"
+            style={{ borderColor: `${PALETTE.olive}26` }}
+          >
+            <h2 className={`${SERIF} mb-4 text-xl font-normal`}>
               Personal Details
             </h2>
 
-            <form onSubmit={handleUpdateProfile} className="space-y-4">
+            <form onSubmit={handleUpdateProfile} className="space-y-3.5">
               <div>
-                <label className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                   Full Name
                 </label>
                 <input
@@ -745,44 +945,54 @@ export default function AccountPage() {
                   required
                   value={profileName}
                   onChange={(e) => setProfileName(e.target.value)}
-                  className="w-full border border-[#121212]/15 bg-[#FAF8F5] px-3.5 py-2.5 font-sans text-xs text-[#121212] outline-none transition-colors focus:border-[#121212] focus:bg-white"
+                  className="w-full rounded-lg border px-3 py-2 text-xs outline-none focus:border-[#4D694E]"
+                  style={{
+                    borderColor: `${PALETTE.olive}26`,
+                    backgroundColor: PALETTE.cream,
+                  }}
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                   Email Address
                 </label>
                 <input
                   type="email"
                   disabled
                   value={user.email}
-                  className="w-full cursor-not-allowed border border-[#121212]/10 bg-[#F4F1EA]/60 px-3.5 py-2.5 font-mono text-xs text-[#121212]/60"
+                  className="w-full cursor-not-allowed rounded-lg border bg-black/5 px-3 py-2 font-mono text-xs opacity-60"
+                  style={{ borderColor: `${PALETTE.olive}1A` }}
                 />
-                <p className="mt-1 font-mono text-[10px] text-[#121212]/50">
-                  Account email address cannot be modified.
-                </p>
               </div>
 
               <div>
-                <label className="mb-1.5 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                   Phone Number
                 </label>
                 <input
                   type="tel"
                   value={profilePhone}
                   onChange={(e) => setProfilePhone(e.target.value)}
-                  placeholder="+91 98765 43210"
-                  className="w-full border border-[#121212]/15 bg-[#FAF8F5] px-3.5 py-2.5 font-mono text-xs text-[#121212] outline-none transition-colors focus:border-[#121212] focus:bg-white"
+                  placeholder="10-digit mobile number"
+                  className="w-full rounded-lg border px-3 py-2 font-mono text-xs outline-none focus:border-[#4D694E]"
+                  style={{
+                    borderColor: `${PALETTE.olive}26`,
+                    backgroundColor: PALETTE.cream,
+                  }}
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={profileUpdating}
-                className="mt-4 w-full rounded-full border border-[#14261C] bg-[#14261C] py-3.5 font-mono text-xs uppercase tracking-wider text-[#FAF8F5] transition-colors hover:border-[#E58866] hover:bg-[#E58866] hover:text-[#14261C] disabled:pointer-events-none disabled:opacity-50"
+                className="mt-2 w-full rounded-full py-2.5 font-mono text-xs uppercase tracking-wider transition-opacity hover:opacity-90 disabled:opacity-50"
+                style={{
+                  backgroundColor: PALETTE.olive,
+                  color: PALETTE.cream,
+                }}
               >
-                {profileUpdating ? "Saving..." : "Save Preferences"}
+                {profileUpdating ? "Saving..." : "Save Changes"}
               </button>
             </form>
           </section>
@@ -790,133 +1000,199 @@ export default function AccountPage() {
 
         {/* Add / Edit Address Modal */}
         {showAddressModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#121212]/60 p-4 backdrop-blur-xs">
-            <div className="relative w-full max-w-md border border-[#121212]/15 bg-[#FDFBF7] p-6 shadow-2xl">
-              <div className="mb-4 flex items-center justify-between border-b border-[#121212]/15 pb-3">
-                <h3 className="font-display text-xl font-normal tracking-tight text-[#121212]">
-                  {editingAddressId ? "Edit Shipping Address" : "Add Shipping Address"}
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-2xs">
+            <div
+              className="relative w-full max-w-md rounded-2xl border bg-white p-5 shadow-2xl"
+              style={{ borderColor: `${PALETTE.olive}26` }}
+            >
+              <div
+                className="mb-3.5 flex items-center justify-between border-b pb-2.5"
+                style={{ borderColor: `${PALETTE.olive}1A` }}
+              >
+                <h3 className={`${SERIF} text-lg font-normal`}>
+                  {editingAddressId
+                    ? "Edit Shipping Address"
+                    : "Add Shipping Address"}
                 </h3>
                 <button
                   type="button"
                   onClick={() => setShowAddressModal(false)}
-                  className="flex h-7 w-7 items-center justify-center text-[#121212]/50 transition-colors hover:text-[#121212]"
+                  className="p-1 opacity-55 hover:opacity-100"
                 >
-                  <X size={16} strokeWidth={1.5} />
+                  <X size={15} strokeWidth={1.5} />
                 </button>
               </div>
 
-              <form onSubmit={handleSaveAddress} className="space-y-3.5">
+              <form onSubmit={handleSaveAddress} className="space-y-3">
                 <div>
-                  <label className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                  <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                     Street Address *
                   </label>
                   <input
                     type="text"
                     required
                     value={addressForm.street}
-                    onChange={(e) => setAddressForm({ ...addressForm, street: e.target.value })}
-                    placeholder="House / Flat No., Street, Area"
-                    className="w-full border border-[#121212]/15 bg-white px-3 py-2 font-sans text-xs text-[#121212] outline-none transition-colors focus:border-[#121212]"
+                    onChange={(e) =>
+                      setAddressForm({ ...addressForm, street: e.target.value })
+                    }
+                    placeholder="House / Flat No., Street"
+                    className="w-full rounded-lg border px-3 py-2 text-xs outline-none focus:border-[#4D694E]"
+                    style={{
+                      borderColor: `${PALETTE.olive}26`,
+                      backgroundColor: PALETTE.cream,
+                    }}
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                  <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                     Locality / Landmark
                   </label>
                   <input
                     type="text"
                     value={addressForm.locality}
-                    onChange={(e) => setAddressForm({ ...addressForm, locality: e.target.value })}
-                    placeholder="Near Landmark"
-                    className="w-full border border-[#121212]/15 bg-white px-3 py-2 font-sans text-xs text-[#121212] outline-none transition-colors focus:border-[#121212]"
+                    onChange={(e) =>
+                      setAddressForm({
+                        ...addressForm,
+                        locality: e.target.value,
+                      })
+                    }
+                    placeholder="Area or landmark"
+                    className="w-full rounded-lg border px-3 py-2 text-xs outline-none focus:border-[#4D694E]"
+                    style={{
+                      borderColor: `${PALETTE.olive}26`,
+                      backgroundColor: PALETTE.cream,
+                    }}
                   />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                    <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                       City *
                     </label>
                     <input
                       type="text"
                       required
                       value={addressForm.city}
-                      onChange={(e) => setAddressForm({ ...addressForm, city: e.target.value })}
-                      placeholder="Sambalpur"
-                      className="w-full border border-[#121212]/15 bg-white px-3 py-2 font-sans text-xs text-[#121212] outline-none transition-colors focus:border-[#121212]"
+                      onChange={(e) =>
+                        setAddressForm({ ...addressForm, city: e.target.value })
+                      }
+                      placeholder="City"
+                      className="w-full rounded-lg border px-3 py-2 text-xs outline-none focus:border-[#4D694E]"
+                      style={{
+                        borderColor: `${PALETTE.olive}26`,
+                        backgroundColor: PALETTE.cream,
+                      }}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                    <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                       PIN Code *
                     </label>
                     <input
                       type="text"
                       required
+                      maxLength={6}
                       value={addressForm.postalCode}
                       onChange={(e) =>
-                        setAddressForm({ ...addressForm, postalCode: e.target.value })
+                        setAddressForm({
+                          ...addressForm,
+                          postalCode: e.target.value,
+                        })
                       }
-                      placeholder="768001"
-                      className="w-full border border-[#121212]/15 bg-white px-3 py-2 font-mono text-xs text-[#121212] outline-none transition-colors focus:border-[#121212]"
+                      placeholder="6-digit PIN"
+                      className="w-full rounded-lg border px-3 py-2 font-mono text-xs outline-none focus:border-[#4D694E]"
+                      style={{
+                        borderColor: `${PALETTE.olive}26`,
+                        backgroundColor: PALETTE.cream,
+                      }}
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                    <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                       State *
                     </label>
                     <input
                       type="text"
                       required
                       value={addressForm.state}
-                      onChange={(e) => setAddressForm({ ...addressForm, state: e.target.value })}
-                      placeholder="Odisha"
-                      className="w-full border border-[#121212]/15 bg-white px-3 py-2 font-sans text-xs text-[#121212] outline-none transition-colors focus:border-[#121212]"
+                      onChange={(e) =>
+                        setAddressForm({
+                          ...addressForm,
+                          state: e.target.value,
+                        })
+                      }
+                      placeholder="State"
+                      className="w-full rounded-lg border px-3 py-2 text-xs outline-none focus:border-[#4D694E]"
+                      style={{
+                        borderColor: `${PALETTE.olive}26`,
+                        backgroundColor: PALETTE.cream,
+                      }}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block font-mono text-[11px] uppercase tracking-wider text-[#121212]/70">
+                    <label className="mb-1 block font-mono text-[10px] uppercase tracking-wider opacity-70">
                       Phone *
                     </label>
                     <input
                       type="tel"
                       required
                       value={addressForm.phone}
-                      onChange={(e) => setAddressForm({ ...addressForm, phone: e.target.value })}
-                      placeholder="+91 9876543210"
-                      className="w-full border border-[#121212]/15 bg-white px-3 py-2 font-mono text-xs text-[#121212] outline-none transition-colors focus:border-[#121212]"
+                      onChange={(e) =>
+                        setAddressForm({
+                          ...addressForm,
+                          phone: e.target.value,
+                        })
+                      }
+                      placeholder="10-digit mobile"
+                      className="w-full rounded-lg border px-3 py-2 font-mono text-xs outline-none focus:border-[#4D694E]"
+                      style={{
+                        borderColor: `${PALETTE.olive}26`,
+                        backgroundColor: PALETTE.cream,
+                      }}
                     />
                   </div>
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2 pt-1 font-mono text-xs uppercase tracking-wide text-[#121212]">
+                <label className="flex cursor-pointer items-center gap-2 pt-1 font-mono text-[11px]">
                   <input
                     type="checkbox"
                     checked={addressForm.isDefault}
                     onChange={(e) =>
-                      setAddressForm({ ...addressForm, isDefault: e.target.checked })
+                      setAddressForm({
+                        ...addressForm,
+                        isDefault: e.target.checked,
+                      })
                     }
-                    className="h-4 w-4 rounded-xs border-[#121212]/30 accent-[#14261C]"
+                    className="h-3.5 w-3.5 rounded accent-[#4D694E]"
                   />
-                  Set as default shipping address
+                  Set as default delivery address
                 </label>
 
-                <div className="flex justify-end gap-3 border-t border-[#121212]/15 pt-4">
+                <div
+                  className="flex justify-end gap-2 border-t pt-3.5"
+                  style={{ borderColor: `${PALETTE.olive}1A` }}
+                >
                   <button
                     type="button"
                     onClick={() => setShowAddressModal(false)}
-                    className="rounded-full border border-[#121212]/20 px-4 py-2 font-mono text-xs uppercase tracking-wider text-[#121212] transition-colors hover:border-[#121212]"
+                    className="rounded-full border px-4 py-1.5 font-mono text-[10.5px] uppercase tracking-wider opacity-75 hover:opacity-100"
+                    style={{ borderColor: `${PALETTE.olive}33` }}
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={submittingAddress}
-                    className="rounded-full border border-[#14261C] bg-[#14261C] px-5 py-2 font-mono text-xs uppercase tracking-wider text-[#FAF8F5] transition-colors hover:border-[#E58866] hover:bg-[#E58866] hover:text-[#14261C] disabled:opacity-50"
+                    className="rounded-full px-5 py-1.5 font-mono text-[10.5px] uppercase tracking-wider transition-opacity hover:opacity-90 disabled:opacity-50"
+                    style={{
+                      backgroundColor: PALETTE.olive,
+                      color: PALETTE.cream,
+                    }}
                   >
                     {submittingAddress
                       ? "Saving..."
@@ -930,6 +1206,6 @@ export default function AccountPage() {
           </div>
         )}
       </main>
-    </>
+    </div>
   );
 }

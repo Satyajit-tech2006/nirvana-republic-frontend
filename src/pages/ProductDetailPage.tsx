@@ -406,7 +406,7 @@ export default function ProductDetailPage() {
                 type="button"
                 disabled={product.stockQuantity <= 0}
                 onClick={() => {
-                  addToCart(productId, quantity);
+                  addToCart(product, quantity);
                   toast.success(`Added ${quantity} × ${product.name} to bag`);
                 }}
                 className="flex-1 rounded-full bg-[#4D694E] py-2.5 font-mono text-xs uppercase tracking-wider text-[#FFF3D5] transition-colors hover:bg-[#324633] disabled:opacity-50"
